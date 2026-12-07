@@ -45,9 +45,19 @@ TestCase {
     property var subscriptions: []
 
     function fakeSubscribe(uri, json, onReply, onError) {
-        var entry = { uri: uri, args: JSON.parse(json), cancelled: false };
+        var entry = { uri: uri, args: JSON.parse(json), cancelled: false,
+                      reply: function(p) { onReply({ payload: JSON.stringify(p) }); },
+                      fail: function(p) { onError({ payload: JSON.stringify(p || {}) }); } };
         test.subscriptions.push(entry);
         return { cancel: function() { entry.cancelled = true; } };
+    }
+
+    // The still-live subscriptions whose uri ends in name (castFindRenderers,
+    // castStatus), newest last.
+    function subsOf(name) {
+        return test.subscriptions.filter(function(s) {
+            return !s.cancelled && s.uri.indexOf(name) === s.uri.length - name.length;
+        });
     }
 
     // The media session's bus: its registration (with the reply and
@@ -157,6 +167,11 @@ TestCase {
             return { stream: st };
         }
         if (method === "reportProgress")
+            return {};
+        if (method === "castStart")
+            return { session: "sess-" + (a.media && a.media.key ? a.media.key : a.rendererId),
+                     castUrl: "http://device.local:8888/cast/tok" };
+        if (method === "castControl" || method === "castStop")
             return {};
         return null;
     }
@@ -884,6 +899,7 @@ TestCase {
         compare(app.player.path, "https://example.com/films/Night%20Train.mp4", "remembered by its link");
         compare(app.player.subtitleChoice, "off");
         compare(app.notice, "");
+        app.player.pause();
         app.player.engine.seek(9000);
         keyClick(Qt.Key_Escape);
         verify(!app.player.isOpen);
@@ -928,6 +944,8 @@ TestCase {
         choose("Off");
         tryCompare(text, "text", "");
 
+        // Paused, so the stopped report is the seek target, not a tick past it.
+        app.player.pause();
         e.seek(12000);
         keyClick(Qt.Key_Escape);
         verify(!app.player.isOpen);
@@ -1508,6 +1526,7 @@ TestCase {
         mouseClick(browseChild("episode:s1e2"));
         tryVerify(function() { return app.player.started && app.player.path === "videos:acc-jf/s1e2"; }, 3000);
         compare(app.player.title, "Test Show S1E2 – Episode 2");
+        app.player.pause();
         app.player.engine.seek(12000);
         // A headset's next: the next episode, the one left stopped there.
         app.session.actionRequested("forward");
@@ -1726,5 +1745,120 @@ TestCase {
         tryVerify(function() { return app.browse.current !== null && app.browse.current.kind === "show"; }, 2000);
         compare(app.browse.current.title, "Test Show");
         verify(!app.player.isOpen);
+    }
+
+    // ---- casting to a TV --------------------------------------------------
+
+    // Opens a local video and makes two renderers appear; returns the engine.
+    function castReady(file) {
+        var engine = play(file || "Movies/Big Buck.mp4");
+        tryVerify(function() { return test.subsOf("castFindRenderers").length === 1; }, 2000, "renderers looked for");
+        verify(!playerChild("castButton").visible, "no cast button before a TV is found");
+        test.subsOf("castFindRenderers")[0].reply({ returnValue: true, renderers: [
+            { id: "u1", name: "Living Room TV", canSeek: true },
+            { id: "u2", name: "Kitchen", canSeek: true }] });
+        tryVerify(function() { return app.player.cast.anyRenderer; }, 1000, "the TVs listed");
+        return engine;
+    }
+
+    // Picks a renderer in the cast sheet and waits for the session.
+    function castToTV(name) {
+        clickButton("castButton");
+        choose(name);
+        tryVerify(function() { return app.player.casting; }, 2000, "casting to " + name);
+    }
+
+    function test_discovery_follows_the_player() {
+        startApp();
+        compare(test.subsOf("castFindRenderers").length, 0, "nothing looked for over the library");
+        play("Movies/Big Buck.mp4");
+        tryVerify(function() { return test.subsOf("castFindRenderers").length === 1; }, 2000);
+        verify(!playerChild("castButton").visible, "and no cast button until a TV answers");
+        app.player.close();
+        tryVerify(function() { return test.subsOf("castFindRenderers").length === 0; }, 1000,
+                  "the search stops with the player");
+    }
+
+    function test_casting_a_local_file_hands_over_the_position() {
+        startApp();
+        var engine = castReady("Movies/Big Buck.mp4");
+        verify(playerChild("castButton").visible, "the cast button once a TV is there");
+        engine.seek(8000);
+        castToTV("Living Room TV");
+        var start = videoCallsOf("castStart");
+        compare(start.length, 1);
+        compare(start[0].args.rendererId, "u1");
+        compare(start[0].args.media.localPath, root + "/Movies/Big Buck.mp4");
+        verify(start[0].args.media.startMs >= 7000 && start[0].args.media.startMs <= 9000, "handed over where it was");
+        tryVerify(function() { return test.subsOf("castStatus").length === 1; }, 1000, "the session's status watched");
+        verify(playerChild("castPanel").visible, "the panel over the video");
+        verify(findChild(app.player, "castRendererLabel").text.indexOf("Living Room TV") >= 0);
+        verify(playerChild("castButton").checked, "the button lit while casting");
+    }
+
+    function test_the_status_moves_the_bars() {
+        startApp();
+        castReady();
+        castToTV("Living Room TV");
+        var status = test.subsOf("castStatus")[0];
+        status.reply({ returnValue: true, state: "playing", positionMs: 12000, durationMs: 60000 });
+        tryVerify(function() { return app.player.started; }, 1000);
+        compare(app.player.engine.position, 12000);
+        compare(app.player.engine.duration, 60000);
+        verify(app.player.engine.playing);
+        compare(findChild(app.player, "castStateLabel").text, "Playing");
+        status.reply({ returnValue: true, state: "paused", positionMs: 13000, durationMs: 60000 });
+        verify(!app.player.engine.playing);
+        compare(findChild(app.player, "castStateLabel").text, "Paused");
+    }
+
+    function test_the_controls_drive_the_tv() {
+        startApp();
+        castReady();
+        castToTV("Living Room TV");
+        test.subsOf("castStatus")[0].reply({ returnValue: true, state: "playing", positionMs: 5000, durationMs: 60000 });
+        tryVerify(function() { return app.player.started && app.player.engine.playing; }, 1000);
+        clickButton("playButton");
+        tryVerify(function() { return videoCallsOf("castControl").length >= 1; }, 1000);
+        compare(videoCallsOf("castControl").slice(-1)[0].args.action, "pause");
+        clickButton("forwardButton");
+        var ctl = videoCallsOf("castControl").slice(-1)[0].args;
+        compare(ctl.action, "seek");
+        verify(ctl.positionMs > 5000, "jumped on from where the TV was");
+    }
+
+    function test_casting_keeps_the_place_for_resuming() {
+        startApp();
+        castReady();
+        castToTV("Living Room TV");
+        test.subsOf("castStatus")[0].reply({ returnValue: true, state: "playing", positionMs: 9000, durationMs: 60000 });
+        tryVerify(function() { return app.player.started; }, 1000);
+        app.player.saveState();
+        compare(app.resume.positionOf(root + "/Movies/Big Buck.mp4"), 9000, "where the TV is, kept to resume");
+    }
+
+    function test_a_tv_that_cannot_play_falls_back_to_the_device() {
+        startApp();
+        castReady();
+        videoFail = { "castStart": { returnValue: false, errorCode: "FORMAT_UNSUPPORTED" } };
+        clickButton("castButton");
+        choose("Living Room TV");
+        tryVerify(function() { return app.player.castNotice !== ""; }, 2000);
+        verify(app.player.castNotice.indexOf("cannot play") >= 0);
+        verify(!app.player.casting, "not casting");
+        verify(playerChild("castNotice").visible);
+        tryVerify(function() { return app.player.started && !app.player.casting; }, 3000, "back on the device");
+    }
+
+    function test_handing_back_to_the_device() {
+        startApp();
+        castReady();
+        castToTV("Living Room TV");
+        test.subsOf("castStatus")[0].reply({ returnValue: true, state: "playing", positionMs: 9000, durationMs: 60000 });
+        clickButton("castButton");
+        choose("This device");
+        tryVerify(function() { return !app.player.casting; }, 1000);
+        verify(videoCallsOf("castStop").length >= 1, "the TV is told to stop");
+        tryVerify(function() { return app.player.started; }, 3000, "playing on the device again");
     }
 }

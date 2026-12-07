@@ -144,6 +144,28 @@ by the app, with `snapshotDelay`).
   the end and on closing (`PlayerView.positionReported`), for the servers
   that keep it.
 
+**Casting to a TV** (DLNA/UPnP)
+
+- A cast button appears in the player bars once a DLNA/UPnP renderer (a smart
+  TV, an AV receiver, a games console, Kodi) is found on the network. It
+  lists the TVs found and "This device"; picking a TV hands the video over
+  from where it is and turns the player into its remote - the seek bar,
+  play/pause and the 10-second jumps drive the TV, a "Casting to &lt;name&gt;"
+  panel in place of the picture. Picking "This device" brings it back to the
+  device at the same place; a TV that cannot play a video (it decodes its own
+  formats, there is no transcoding) says so and the video stays on the
+  device.
+- Local files and server streams both cast. The renderers are looked for
+  only while a video is open. Where the TV gets to is remembered and reported
+  the same way as local playback, so Continue Watching keeps up whichever one
+  played it. The TV draws its own subtitles and picks its own tracks, so
+  those pickers, the speed and the quality are off while casting.
+- The app is the control point; the discovery (SSDP for MediaRenderer), the
+  AVTransport control and serving a local file to the TV over HTTP are
+  `org.webosports.service.videos`' (`castFindRenderers`, `castStart`,
+  `castStatus`, `castControl`, `castStop` - flat method names, as that is how
+  LuneOS node services take calls). See `docs/casting-design.md`.
+
 ## Depends on
 
 - For streams: GStreamer's `souphttpsrc` (gstreamer1.0-plugins-good-soup,
@@ -197,11 +219,18 @@ stand-ins:
   ASS event lines cleaned, what markup reaches the screen; times, lengths,
   sizes, dates; what is a video, which folders, launch targets, subtitle
   files by name, natural order, search; resuming, the remembered state,
-  the load time-out, speeds, jumps, turning, track names.
+  the load time-out, speeds, jumps, turning, track names; the casting logic
+  (`tst_cast`: the renderers made of an answer, the picker's rows, the media
+  handed to a TV from a file or a stream, the status read back as engine
+  state, the error text).
 - `tst_mediasession`: the media session against a stand-in
   mediacontroller - registered only while a video is open and ended with
   the player or the app, activated on every start, the status, title and
   length it sends, what each key asks for, retries after a refusal.
+- `tst_castcontroller`: CastController against a stand-in cast service - the
+  findRenderers subscription and its retry, a session started on a renderer
+  and its status watched, the controls sent to the TV, and the subscriptions
+  cancelled on a stop or a new cast.
 - `tst_scanner`: the scan over `tests/data/library` (hidden, system and too
   deep folders left out, a vanished folder), the length probe with a
   stand-in player (a hang stops it and its player is kept, a rescan while
@@ -216,16 +245,21 @@ stand-ins:
   never starts, a broken one, the back gesture, launch parameters (also before the scan is done),
   interruptions, the end of a video, streams (a link, a stream with its
   subtitles and the server's position, a slow start, a link that is not
-  one, the quality picked for each kind of server), the library's pictures, reading
+  one, the quality picked for each kind of server), casting to a TV (the cast button once a renderer is found, the
+  picker, handing a local video over at its position, the status moving the
+  bars, the controls driving the TV, a TV that cannot play falling back to
+  the device, handing back, the search tied to the player), the library's
+  pictures, reading
   lengths switched off after a crash, a headset's keys through the media
   session, and the bars fitting each screen. Screenshots of each
   state go to `build/test-output/ui/<profile>-<state>.png`; `PROFILES="tp
   radon"` picks the screens.
 
 `tests/mutation-check.py` breaks the app in one way at a time and checks
-that a test fails: 56 ways. The other 34 were all caught on 2026-10-29,
+that a test fails: 84 ways. The first 34 were all caught on 2026-10-29,
 the 12 for the media session on 2026-10-30, the 10 for streams on
-2026-11-03, the 10 for the quality on 2026-11-05. `MUTATIONS_MATCHING=<words>` runs only those whose description
+2026-11-03, the 10 for the quality on 2026-11-05, the 18 for casting on
+2026-12-07. `MUTATIONS_MATCHING=<words>` runs only those whose description
 has those words.
 
 There is no C++ in the app, so no compiler, sanitizer or C/C++ static

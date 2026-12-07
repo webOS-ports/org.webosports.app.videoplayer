@@ -164,6 +164,19 @@ function turnAngle(sensorRotation) {
     return sensorRotation === 90 ? 270 : 90;
 }
 
+// The size of the picture as it is shown, from VideoOutput's sourceRect
+// (the frame as stored) and contentRect (where it is drawn). A video
+// recorded on a phone held upright is stored sideways with a rotation tag;
+// Qt draws it turned, but keeps sourceRect as stored, so a portrait video
+// would pass for a landscape one. When the drawn picture is turned the
+// other way from the stored one, the stored size is swapped.
+function shownSize(sourceWidth, sourceHeight, contentWidth, contentHeight) {
+    if (contentWidth > 0 && contentHeight > 0 && sourceWidth !== sourceHeight
+            && (contentWidth > contentHeight) !== (sourceWidth > sourceHeight))
+        return { width: sourceHeight, height: sourceWidth };
+    return { width: sourceWidth, height: sourceHeight };
+}
+
 // ---- tracks -----------------------------------------------------------------
 
 // A track's label from its metadata: "English", "English – 880 Hz",

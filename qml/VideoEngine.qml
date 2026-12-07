@@ -57,9 +57,14 @@ Item {
     readonly property bool seekable: player.seekable
     readonly property var audioTracks: _labels(player.audioTracks, MediaMetaData.AudioCodec)
     readonly property var subtitleTracks: _labels(player.subtitleTracks, -1)
-    // Where the picture is drawn, and its size in pixels.
+    // Where the picture is drawn, and its size in pixels as shown (a
+    // rotation tag applied: a portrait phone recording is tall).
     readonly property rect contentRect: output.contentRect
-    readonly property size videoSize: Qt.size(output.sourceRect.width, output.sourceRect.height)
+    readonly property size videoSize: {
+        var s = Playback.shownSize(output.sourceRect.width, output.sourceRect.height,
+                                   output.contentRect.width, output.contentRect.height);
+        return Qt.size(s.width, s.height);
+    }
     property int framesShown: 0
     // Count every frame (for the player's report), not only the first two.
     property bool countFrames: false

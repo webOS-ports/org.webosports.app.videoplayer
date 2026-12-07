@@ -167,6 +167,11 @@ MUTATIONS = [
     # FileLists now, mutation-checked with luneos-components' tests.
     ("resume at the very end", "qml/js/Playback.js", "&& positionMs <= durationMs - endMarginMs", "", "playback", None),
     ("store not pruned", "qml/js/Playback.js", "if (paths.length > maxRemembered)", "if (false)", "playback", None),
+    ("portrait recording passes for landscape", "qml/js/Playback.js",
+     "return { width: sourceHeight, height: sourceWidth };", "return { width: sourceWidth, height: sourceHeight };",
+     "playback", None),
+    ("an unrotated picture swapped", "qml/js/Playback.js",
+     "&& (contentWidth > contentHeight) !== (sourceWidth > sourceHeight)", "", "playback", None),
     ("started without a picture", "qml/js/Playback.js", "return hasVideo ? framesShown > 0 : positionMs > 0;",
      "return true;", "playback", None),
     ("probe asks the busy file again", "qml/DurationProbe.qml",

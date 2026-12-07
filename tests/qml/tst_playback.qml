@@ -126,6 +126,18 @@ TestCase {
         compare(Playback.turnAngle(0), 90);
     }
 
+    function test_shown_size_follows_the_rotation() {
+        // A portrait phone recording: stored 1344x672, drawn tall.
+        var s = Playback.shownSize(1344, 672, 540, 1080);
+        compare([s.width, s.height], [672, 1344], "drawn tall: the stored size swapped");
+        s = Playback.shownSize(1344, 672, 1080, 540);
+        compare([s.width, s.height], [1344, 672], "drawn as stored: kept");
+        s = Playback.shownSize(1344, 672, 0, 0);
+        compare([s.width, s.height], [1344, 672], "nothing drawn yet: kept");
+        s = Playback.shownSize(500, 500, 400, 600);
+        compare([s.width, s.height], [500, 500], "square: kept");
+    }
+
     function test_track_labels() {
         compare(Playback.trackLabel("English", "440 Hz", "AAC", 0), "English – 440 Hz (AAC)");
         compare(Playback.trackLabel("Default", "", "AC3", 0), "Track 1 (AC3)");

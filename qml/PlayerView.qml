@@ -25,6 +25,7 @@ import LunaNext.Common 0.1
 
 import "components"
 import LuneOS.Components 1.0 as LC
+import "js/Cast.js" as Cast
 import "js/Format.js" as Format
 import "js/Library.js" as Library
 import "js/Online.js" as Online
@@ -55,7 +56,13 @@ FocusScope {
     property var resume: null
     property var cache: null
 
-    readonly property var engine: engineHost.engine
+    // Casting to a TV: a CastController, set by the app. While a cast is on
+    // (casting) it stands in for the local engine - the bars, the seek bar,
+    // resuming and progress reporting all drive the TV through it, and the
+    // device draws no video.
+    property var cast: null
+    readonly property bool casting: cast !== null && cast.active
+    readonly property var engine: casting ? cast : engineHost.engine
     property string path: ""
     // {path, name, size, modified} from the library, when it knows the file.
     property var fileInfo: null
@@ -152,6 +159,9 @@ FocusScope {
         options = options || {};
         if (isOpen)
             saveState();
+        // A new video ends any cast; it opens on the device.
+        if (cast && cast.active)
+            cast.stop();
         if (!engineHost.engine)
             engineHost.make();
         path = newPath;
@@ -383,7 +393,9 @@ FocusScope {
         id: watchdog
         interval: 250
         repeat: true
-        running: view.isOpen && !view.started && view.errorText === ""
+        // Only a local start is watched: a cast's start comes back over the
+        // bus (the status subscription), not from a decoder here.
+        running: view.isOpen && !view.started && view.errorText === "" && !view.casting
         onTriggered: {
             var e = view.engine;
             if (!e)
@@ -503,7 +515,7 @@ FocusScope {
     Timer {
         interval: 500
         repeat: true
-        running: view.isOpen && view.started && !view.thumbnailDone && view.fileInfo !== null && view.cache !== null
+        running: view.isOpen && view.started && !view.thumbnailDone && view.fileInfo !== null && view.cache !== null && !view.casting
         onTriggered: {
             var e = view.engine;
             if (!e.hasVideo || e.framesShown === 0) {
@@ -559,7 +571,8 @@ FocusScope {
     // time, else the first SubRip file next to it, else none (a track
     // inside the video is chosen in the picker).
     function applyDefaultSubtitles() {
-        if (!started || !srtListed)
+        // The TV draws its own subtitles while casting; nothing to load here.
+        if (!started || !srtListed || casting)
             return;
         var opts = pendingOptions || {};
         var want = opts.subtitle !== undefined ? opts.subtitle : (savedEntry && savedEntry.subtitle ? savedEntry.subtitle : "");
@@ -622,7 +635,7 @@ FocusScope {
 
     // What to show now, as StyledText.
     readonly property string subtitleShown: {
-        if (!engine || subtitleChoice === "off")
+        if (!engine || casting || subtitleChoice === "off")
             return "";
         if (subtitleChoice.indexOf("srt:") === 0)
             return Subtitles.toStyledText(Subtitles.cueAt(srtCues, engine.position));
@@ -715,9 +728,137 @@ FocusScope {
             sheet.hide();
             qualityRequested(choice.value);
             return;
+        } else if (choice.key === "cast") {
+            castTo(choice.value);
+            return;
         }
         saveState();
         showControls();
+    }
+
+    // ---- casting ------------------------------------------------------------
+
+    // The name of the TV being cast to, for the panel.
+    readonly property string castRendererName: {
+        if (!cast)
+            return "";
+        var rs = cast.renderers || [];
+        for (var i = 0; i < rs.length; i++) {
+            if (rs[i].id === cast.rendererId)
+                return rs[i].name;
+        }
+        return "the TV";
+    }
+
+    // The picker: "This device" and every TV found, the one in use marked.
+    function openCastPicker() {
+        if (!cast)
+            return;
+        sheet.show("Play on", Cast.rendererChoices(cast.renderers, casting ? cast.rendererId : ""));
+        showControls();
+    }
+
+    // The stream to hand the TV, from where it is now.
+    function streamForCast(at) {
+        var s = {};
+        for (var k in stream)
+            s[k] = stream[k];
+        s.startMs = live ? 0 : at;
+        return s;
+    }
+
+    // The SubRip files beside a local video, for the service to serve to the
+    // TV (a stream's own subtitles travel with it).
+    function castSubtitles() {
+        if (stream)
+            return [];
+        return (srtFiles || []).map(function(p) {
+            return { localPath: p, label: Library.subtitleLabel(path, p) };
+        });
+    }
+
+    // Hand what is playing to a TV (rendererId), or back to the device ("").
+    function castTo(rendererId) {
+        if (!cast || !isOpen)
+            return;
+        if (rendererId === "") {
+            stopCastToDevice();
+            return;
+        }
+        var at = live ? 0 : (engine ? engine.position : 0);
+        var media = stream ? Cast.streamMedia(streamForCast(at))
+                           : Cast.fileMedia(path, title, at, castSubtitles());
+        if (!media)
+            return;
+        // Free the device's decoder while the TV plays.
+        if (engineHost.engine)
+            engineHost.engine.stop();
+        errorText = "";
+        started = false;
+        wantPlay = true;
+        cast.start(rendererId, media, function() { view.showControls(); },
+                   function(r) { view.resumeLocal(at); view.showCastNotice(Cast.errorText(r)); });
+        log("cast", { renderer: rendererId, at: at });
+        showControls();
+    }
+
+    function stopCastToDevice() {
+        if (!casting)
+            return;
+        var at = cast.position;
+        cast.stop();
+        resumeLocal(at);
+        showControls();
+    }
+
+    // Play on the device from at (ms): after a cast ends or the TV refuses.
+    function resumeLocal(at) {
+        if (!engineHost.engine)
+            engineHost.make();
+        var e = engineHost.engine;
+        if (!e)
+            return;
+        e.source = stream ? stream.url : LC.FileLists.fileUrl(path);
+        started = false;
+        errorText = "";
+        wantPlay = true;
+        loadStartedAt = Date.now();
+        pendingOptions = { position: at };
+        e.play();
+    }
+
+    // A word when a cast will not start (the TV refused): shown for a few
+    // seconds while the video carries on, back on the device.
+    property string castNotice: ""
+    function showCastNotice(text) {
+        castNotice = text;
+        castNoticeTimer.restart();
+    }
+    Timer {
+        id: castNoticeTimer
+        interval: 6000
+    }
+
+    Connections {
+        target: view.cast
+        enabled: view.cast !== null
+        // The session has started (buffering); wait for the status to say it
+        // is playing before the bars count it as started.
+        function onActiveChanged() {
+            if (view.cast.active) {
+                view.started = false;
+                view.wantPlay = true;
+                view.controlsShown = true;
+            }
+        }
+        function onStateChanged() {
+            // The status says it is up (playing, paused or finished), so the
+            // bars count it as started. Keyed on the state the status just
+            // set, not the playing flag it sets a line later.
+            var s = view.cast.state;
+            if (view.casting && (s === "playing" || s === "paused" || s === "ended"))
+                view.started = true;
+        }
     }
 
     function toggleFill() {
@@ -827,6 +968,47 @@ FocusScope {
             when: engineHost.engine !== null
         }
 
+        // While casting, nothing is drawn on the device: a panel over the
+        // black with the TV and what it is doing. The bars still show on a
+        // tap and drive the TV.
+        Rectangle {
+            objectName: "castPanel"
+            anchors.fill: parent
+            color: "black"
+            visible: view.casting
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Units.gu(2)
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Units.gu(8)
+                    height: width
+                    source: Qt.resolvedUrl("images/cast.svg")
+                    sourceSize: Qt.size(Math.ceil(width), Math.ceil(height))
+                }
+                Label {
+                    objectName: "castRendererLabel"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Casting to " + view.castRendererName
+                    color: "white"
+                    font.pixelSize: FontUtils.sizeToPixels("large")
+                    font.bold: true
+                }
+                Label {
+                    objectName: "castStateLabel"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: !view.cast ? ""
+                          : view.cast.loading ? "Connecting…"
+                          : view.cast.ended ? "Finished"
+                          : view.cast.playing ? "Playing"
+                          : "Paused"
+                    color: "#cccccc"
+                    font.pixelSize: FontUtils.sizeToPixels("medium")
+                }
+            }
+        }
+
         // A tap shows or hides the bars; a double tap switches between all
         // of the picture and the screen filled (cropped). Locked, a tap only
         // shows the lock notice.
@@ -888,7 +1070,7 @@ FocusScope {
 
             Label {
                 anchors.left: parent.left
-                anchors.right: lockButton.left
+                anchors.right: castButton.left
                 anchors.leftMargin: Units.gu(2)
                 anchors.rightMargin: Units.gu(1)
                 anchors.verticalCenter: parent.verticalCenter
@@ -897,6 +1079,22 @@ FocusScope {
                 elide: Text.ElideMiddle
                 font.pixelSize: FontUtils.sizeToPixels("medium")
                 font.bold: true
+            }
+
+            // Cast to a TV: shown only while a renderer is known, lit while a
+            // cast is on. No space reserved when there is nothing to cast to.
+            IconButton {
+                id: castButton
+                objectName: "castButton"
+                anchors.right: lockButton.left
+                anchors.rightMargin: Units.gu(0.5)
+                anchors.verticalCenter: parent.verticalCenter
+                width: visible ? implicitHeight : 0
+                image: "cast"
+                visible: view.cast !== null && view.cast.anyRenderer
+                checked: view.casting
+                enabled: view.errorText === ""
+                onClicked: view.openCastPicker()
             }
 
             // At the top, where the bottom row has no room left on a
@@ -944,6 +1142,32 @@ FocusScope {
                         view.showControls();
                     }
                 }
+            }
+        }
+
+        // "The TV cannot play this video…" for a few seconds, after a cast
+        // that would not start; the video is back on the device.
+        Rectangle {
+            objectName: "castNotice"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: topBar.bottom
+            anchors.topMargin: Units.gu(1)
+            width: Math.min(stage.width - Units.gu(4), castNoticeLabel.implicitWidth + Units.gu(4))
+            height: castNoticeLabel.implicitHeight + Units.gu(2)
+            radius: Units.gu(1)
+            color: "#cc202020"
+            visible: view.castNotice !== "" && castNoticeTimer.running && view.errorText === "" && !view.locked
+
+            Label {
+                id: castNoticeLabel
+                objectName: "castNoticeLabel"
+                anchors.centerIn: parent
+                width: Math.min(stage.width - Units.gu(6), implicitWidth)
+                text: view.castNotice
+                color: "white"
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: FontUtils.sizeToPixels("small")
             }
         }
 
@@ -1058,6 +1282,8 @@ FocusScope {
                     width: buttonRow.buttonWidth
                     image: "subtitles"
                     checked: view.subtitleChoice !== "off"
+                    // The TV picks its own tracks while casting.
+                    enabled: !view.casting
                     onClicked: view.openSubtitlePicker()
                 }
                 IconButton {
@@ -1086,13 +1312,15 @@ FocusScope {
                     objectName: "speedButton"
                     width: buttonRow.buttonWidth
                     label: view.engine ? Format.rate(view.engine.rate) : "1×"
-                    enabled: !view.live
+                    enabled: !view.live && !view.casting
                     onClicked: view.openSpeedPicker()
                 }
                 IconButton {
                     objectName: "qualityButton"
                     width: buttonRow.buttonWidth
                     visible: view.hasQualities
+                    // The TV plays the one stream it was handed.
+                    enabled: !view.casting
                     label: Online.qualityLabel(view.qualityPicked)
                     onClicked: view.openQualityPicker()
                 }
@@ -1105,7 +1333,7 @@ FocusScope {
                 IconButton {
                     objectName: "turnButton"
                     width: buttonRow.buttonWidth
-                    visible: view.tallScreen
+                    visible: view.tallScreen && !view.casting
                     image: "turn"
                     checked: view.turned
                     onClicked: view.toggleTurn()

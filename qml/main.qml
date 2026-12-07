@@ -248,6 +248,14 @@ WebOSWindow {
         }
     }
 
+    // Casting to a TV (DLNA/UPnP renderers on the network, through the same
+    // service). Renderers are looked for only while a video is open.
+    CastController {
+        id: castController
+        call: appWindow.busCall
+        subscribe: appWindow.busSubscribe
+    }
+
     function showSource(id) {
         sourceId = id;
     }
@@ -324,6 +332,13 @@ WebOSWindow {
     // The server keeps where it got to (Jellyfin's Continue Watching).
     Connections {
         target: playerView
+        // Renderers are only looked for while a video is open.
+        function onIsOpenChanged() {
+            if (playerView.isOpen)
+                castController.discover();
+            else
+                castController.stopDiscovery();
+        }
         function onPositionReported(path, positionMs, durationMs, state) {
             var k = Online.parseKey(path);
             var now = appWindow.onlineNow;
@@ -352,7 +367,7 @@ WebOSWindow {
      * The screen kept on while a video plays. Needs "display.operation".
      * Paused, ended or in the background, it is let go.
      */
-    readonly property bool keepScreenOn: playerView.isOpen && playerView.engine !== null
+    readonly property bool keepScreenOn: playerView.isOpen && !playerView.casting && playerView.engine !== null
                                          && playerView.engine.playing && active
     readonly property bool screenBlocked: screenHold.blocked
 
@@ -543,6 +558,7 @@ WebOSWindow {
             prefs: preferences
             resume: resumeStore
             cache: mediaCache
+            cast: castController
             onClosed: root.forceActiveFocus()
             onQualityRequested: (height) => appWindow.chooseQuality(height)
         }

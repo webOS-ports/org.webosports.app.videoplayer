@@ -29,7 +29,8 @@ import LuneOS.Components 1.0 as LC
 /*
  * An item from a server: its picture - a poster (2:3) for films and shows,
  * a frame (16:9) for videos and episodes - with how far it was watched,
- * and its title and a line under it. A folder shows a folder.
+ * and its title and a line under it. A folder shows a folder. One kept on
+ * this device has a mark for it; one being fetched a bar for how far.
  */
 ItemDelegate {
     id: tile
@@ -37,6 +38,11 @@ ItemDelegate {
     property var item: ({})
     // 16:9 pictures, or 2:3 posters.
     property bool wide: true
+
+    // Its download, if it has one: "queued", "downloading", "done" or
+    // "failed", and how far it is (0..1, -1 while its size is not known).
+    property string downloadState: ""
+    property real downloadProgress: -1
 
     signal held()
 
@@ -103,6 +109,43 @@ ItemDelegate {
                 leftPadding: Units.gu(0.6)
                 rightPadding: Units.gu(0.6)
                 background: Rectangle { color: "#80000000"; radius: Units.gu(0.3) }
+            }
+            Rectangle {
+                objectName: "downloadMark"
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: Units.gu(0.5)
+                width: Units.gu(2.6)
+                height: width
+                radius: Units.gu(0.3)
+                visible: tile.downloadState === "done" || tile.downloadState === "queued" || tile.downloadState === "downloading"
+                color: tile.downloadState === "done" ? "#4a8fd8" : "#b0000000"
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: Units.gu(0.3)
+                    sourceSize: Qt.size(Math.ceil(width), Math.ceil(height))
+                    source: Qt.resolvedUrl("../images/download.svg")
+                }
+            }
+            // How far the download is, along the top: the bottom is how
+            // far it was watched.
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: Units.gu(0.5)
+                visible: downloadBar.visible
+                color: "#80000000"
+            }
+            Rectangle {
+                id: downloadBar
+                objectName: "downloadBar"
+                anchors.left: parent.left
+                anchors.top: parent.top
+                height: Units.gu(0.5)
+                width: parent.width * Math.max(0, Math.min(1, tile.downloadProgress))
+                visible: tile.downloadState === "downloading" && tile.downloadProgress >= 0
+                color: "white"
             }
             Rectangle {
                 anchors.left: parent.left

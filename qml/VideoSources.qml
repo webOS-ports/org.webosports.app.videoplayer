@@ -226,6 +226,12 @@ QtObject {
         _ask("resolve", { sourceId: sourceId, itemId: itemId, prefer: prefer || {} }, onReply, onError);
     }
 
+    // The item as one file to keep on the device: r.download {url, ext,
+    // subtitles}. Only for sources whose features say download.
+    function resolveDownload(sourceId, itemId, prefer, onReply, onError) {
+        _ask("resolveDownload", { sourceId: sourceId, itemId: itemId, prefer: prefer || {} }, onReply, onError);
+    }
+
     // onDone() once the server has it, or has said no.
     function report(args, onDone) {
         _ask("reportProgress", args, onDone || null, onDone || null);

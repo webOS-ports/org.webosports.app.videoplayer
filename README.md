@@ -144,6 +144,42 @@ by the app, with `snapshotDelay`).
   the end and on closing (`PlayerView.positionReported`), for the servers
   that keep it.
 
+**Downloads from servers**
+
+- Press and hold a video of a server whose videos can be kept (Jellyfin,
+  Emby, Plex, the Internet Archive, PeerTube, the Mediatheks, UPnP/DLNA
+  servers - the service's `features.download`) for **Download**. Shows,
+  folders and live channels have none, nor have the servers that only
+  stream (M3U playlists, Owncast, YouTube), and a video the server only
+  has cut in pieces says so.
+- The file goes to `/media/internal/Videos` - an episode into a folder of
+  its show, as `Show - S01E02 - Title.mkv`, a film as `Title (2024).mkv` -
+  with its SubRip subtitles beside it, and shows in this device's library
+  when it is there. Jellyfin, Emby and Plex give the file as the server has
+  it; the others the file that would play, at the picture height picked
+  for that kind of server.
+- The transfer is the system download manager's
+  (`com.webos.service.downloadmanager/download`, with `canHandlePause` and
+  `autoResume`): it goes on with the app closed and picks up by itself
+  after the network was away. The tile has a mark and a bar for how far it
+  is while it downloads, and the mark alone once it is on the device; hold
+  it again for **Stop Downloading**. At its next start the app asks the
+  manager how the downloads under way have done.
+- A downloaded video plays from the device, with no server asked, also
+  from the server's own lists (**Play from This Device**); where it was
+  left is then kept on this device, as for any of its files. Once the file
+  is removed (over USB, in the file manager) it plays from the server
+  again.
+- **Delete Download**, in the same menu, removes a downloaded video and
+  the subtitles fetched with it from the device: the download manager
+  removes the files it fetched (`deleteDownloadedFile`, by ticket - a
+  luna-downloadmgr with that method in `download.operation`). The app
+  removes no files itself; when the manager will not, the download stays
+  and the page says so.
+- Kept of each download: its ticket, title, file and state - never the
+  link, which carries the server's sign-in. The download manager has the
+  link while it works, and writes it to the system log as it starts one.
+
 **Casting to a TV** (DLNA/UPnP)
 
 - A cast button appears in the player bars once a DLNA/UPnP renderer (a smart
@@ -223,6 +259,12 @@ stand-ins:
   (`tst_cast`: the renderers made of an answer, the picker's rows, the media
   handed to a TV from a file or a stream, the status read back as engine
   state, the error text).
+- `tst_downloads`: the names downloads are saved under (safe for vfat, cut
+  on whole characters, free of the names the library has), the subtitles
+  fetched with them, what each answer of the download manager means, and
+  `DownloadStore` against a stand-in service and manager - asking, the
+  progress, the end, failures, stopping at every stage, picking up after a
+  restart, nothing of the link kept.
 - `tst_mediasession`: the media session against a stand-in
   mediacontroller - registered only while a video is open and ended with
   the player or the app, activated on every start, the status, title and

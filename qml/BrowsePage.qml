@@ -26,6 +26,7 @@ import LuneOS.Forms 1.0
 
 import "components"
 import "js/Online.js" as Online
+import "js/Downloads.js" as Downloads
 
 /*
  * A video server's library (Jellyfin, PeerTube, a UPnP/DLNA media server),
@@ -33,7 +34,8 @@ import "js/Online.js" as Online
  * rows (Continue Watching, Next Up, Recently Added) show their videos in
  * place; libraries (Movies, Shows, a media server's folders) open as a grid.
  * A show opens on its seasons and their episodes. The search field searches
- * the server. The back gesture goes up a level, and from the home to this
+ * the server. Pressing and holding a video of a server whose videos can be
+ * kept offers to download it to this device. The back gesture goes up a level, and from the home to this
  * device; there is no back button.
  *
  * Each level is an entry on `stack`, which keeps what it loaded - going
@@ -226,6 +228,68 @@ Item {
         }
     }
 
+    // ---- downloads ----------------------------------------------------------
+
+    readonly property alias menu: itemMenu
+
+    function downloadStateOf(item) {
+        return (appWindow.downloads.revision, appWindow.downloads.stateOf(Online.itemKey(sourceId, item.id)));
+    }
+
+    function downloadProgressOf(item) {
+        return (appWindow.downloads.revision, appWindow.downloads.progressOf(Online.itemKey(sourceId, item.id)));
+    }
+
+    // Pressed and held: the menu, for what can be downloaded - else
+    // nothing, as before.
+    function openItemMenu(item, siblings) {
+        if (Downloads.actionFor(page.source, item, item ? page.downloadStateOf(item) : "") === "")
+            return;
+        itemMenu.item = item;
+        itemMenu.siblings = siblings || [];
+        itemMenu.popup();
+    }
+
+    Menu {
+        id: itemMenu
+        objectName: "itemMenu"
+
+        property var item: null
+        property var siblings: []
+        readonly property string downloadState: item !== null ? page.downloadStateOf(item) : ""
+        readonly property string action: Downloads.actionFor(page.source, item, downloadState)
+
+        MenuItem {
+            text: itemMenu.downloadState === "done" ? "Play from This Device" : "Play"
+            onTriggered: page.activate(itemMenu.item, itemMenu.siblings)
+        }
+        MenuItem {
+            objectName: "downloadItem"
+            text: itemMenu.downloadState === "failed" ? "Download Again" : "Download"
+            enabled: itemMenu.action === "download"
+            height: enabled ? implicitHeight : 0
+            visible: enabled
+            onTriggered: appWindow.downloadOnline(page.sourceId, itemMenu.item)
+        }
+        MenuItem {
+            objectName: "stopDownloadItem"
+            text: "Stop Downloading"
+            enabled: itemMenu.action === "stop"
+            height: enabled ? implicitHeight : 0
+            visible: enabled
+            onTriggered: appWindow.downloads.stop(Online.itemKey(page.sourceId, itemMenu.item.id))
+        }
+        MenuItem {
+            objectName: "deleteDownloadItem"
+            text: "Delete Download"
+            enabled: itemMenu.action === "delete"
+            height: enabled ? implicitHeight : 0
+            visible: enabled
+            onTriggered: appWindow.downloads.remove(Online.itemKey(page.sourceId, itemMenu.item.id),
+                                                    function(text) { page.errorText = text; })
+        }
+    }
+
     // ---- the page -----------------------------------------------------------
 
     Rectangle {
@@ -413,6 +477,9 @@ Item {
                     height: strip.height
                     item: modelData
                     wide: rowCol.wideTiles
+                    downloadState: page.downloadStateOf(modelData)
+                    downloadProgress: page.downloadProgressOf(modelData)
+                    onHeld: page.openItemMenu(modelData, rowCol.items)
                     onClicked: page.activate(modelData, rowCol.items)
                 }
             }
@@ -487,6 +554,9 @@ Item {
                 height: grid.cellHeight
                 item: modelData
                 wide: grid.wideTiles
+                downloadState: page.downloadStateOf(modelData)
+                downloadProgress: page.downloadProgressOf(modelData)
+                onHeld: page.openItemMenu(modelData, grid.items)
                 onClicked: page.activate(modelData, grid.items)
             }
             // The next page as the end comes into view.
@@ -604,6 +674,8 @@ Item {
                                      progress: modelData.progress, playable: true, title: "" })
                             wide: true
                             enabled: false
+                            downloadState: page.downloadStateOf(modelData)
+                            downloadProgress: page.downloadProgressOf(modelData)
                         }
                         Column {
                             Layout.fillWidth: true
@@ -628,6 +700,7 @@ Item {
                         }
                     }
                     onClicked: page.activate(modelData, show.episodes)
+                    onPressAndHold: page.openItemMenu(modelData, show.episodes)
                 }
                 BusyIndicator {
                     anchors.centerIn: parent

@@ -12,7 +12,7 @@
     "icon": "icon.png",
     "splashicon": "icon-256x256.png",
     "uiRevision": "2",
-    "requiredPermissions": [ "display.operation", "mediacontroller.query" ],
+    "requiredPermissions": [ "display.operation", "mediacontroller.query", "download.operation" ],
     "mimeTypes": [
         { "mime": "video/mp4", "extension": "mp4", "stream": true },
         { "mime": "video/x-m4v", "extension": "m4v", "stream": true },

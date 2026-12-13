@@ -78,6 +78,7 @@ WebOSWindow {
     property alias session: mediaSession
     property alias sources: videoSources
     property alias browse: browsePage
+    property alias downloads: downloadStore
 
     // The library shown: "" for this device, else a server's sourceId.
     property string sourceId: ""
@@ -248,6 +249,33 @@ WebOSWindow {
         }
     }
 
+    /*
+     * The servers' videos kept on this device: fetched by the system's
+     * download manager into the internal storage, where the scan finds
+     * them. Needs "download.operation".
+     */
+    DownloadStore {
+        id: downloadStore
+        call: appWindow.busCall
+        subscribe: appWindow.busSubscribe
+        sources: videoSources
+        takenPaths: function() { return videoScanner.files.map(function(f) { return f.path; }); }
+        // Now in the library of this device.
+        onFinished: function(key, path) { videoScanner.rescan(); }
+        // Gone from it again.
+        onRemoved: function(key) { videoScanner.rescan(); }
+        onFailed: function(key, text) {
+            var e = downloadStore.entry(key);
+            appWindow.notice = "“" + (e ? e.title : "") + "” could not be downloaded. " + text;
+        }
+    }
+
+    // An item of a server, downloaded at the height it would play at.
+    function downloadOnline(sid, item) {
+        downloadStore.download(sid, item, { maxHeight: Online.maxHeightFor(pickedHeightFor(sid), streamHeight), codecs: ["h264"],
+                                            audioCodecs: ["aac", "mp3"] });
+    }
+
     // Casting to a TV (DLNA/UPnP renderers on the network, through the same
     // service). Renderers are looked for only while a video is open.
     CastController {
@@ -270,9 +298,16 @@ WebOSWindow {
      * Plays an item of a server: asks the service for its link, then plays
      * that as a stream, remembered by the item (Online.itemKey). siblings
      * are the list it was in (a season's episodes), for the next and the
-     * previous one. options as playFile's ({position: 0}: from the start).
+     * previous one. One that was downloaded plays from this device. options as playFile's ({position: 0}: from the start).
      */
     function playOnline(sid, item, siblings, options) {
+        // Downloaded: the file on this device plays, with no server asked
+        // (and its place kept here, as for any file of the device).
+        var local = downloadStore.localPath(Online.itemKey(sid, item.id));
+        if (local !== "") {
+            playFile(local, options || {});
+            return;
+        }
         var picked = pickedHeightFor(sid);
         videoSources.resolve(sid, item.id, { maxHeight: Online.maxHeightFor(picked, streamHeight), codecs: ["h264"],
                                              audioCodecs: ["aac", "mp3"] },
@@ -591,6 +626,7 @@ WebOSWindow {
 
     Component.onCompleted: {
         probeGuard.check();
+        downloadStore.restore();
         videoScanner.rescan();
         videoSources.refresh();
     }

@@ -78,6 +78,12 @@ TestCase {
 
     // ---- a stand-in org.webosports.service.videos ---------------------------
 
+    // The files the downloads' store finds on the device.
+    property var downloadedFiles: ({})
+    property bool deleteRefused: false
+    // The app starts with the downloads the one before it kept.
+    property bool keepDownloads: false
+
     // Calls made: {method, args}. videoFail: method -> error reply.
     property var videoCalls: []
     property var videoFail: ({})
@@ -102,7 +108,7 @@ TestCase {
         if (method === "listSources")
             return { sources: [
                 { sourceId: "acc-jf", name: "Jellyfin – Home", label: "Home", provider: "jellyfin", icon: "",
-                  features: { search: true, progress: true, continueWatching: true, live: false } },
+                  features: { search: true, progress: true, continueWatching: true, live: false, download: true } },
                 { sourceId: "acc-up|uuid-1", name: "NAS", provider: "upnp", icon: "",
                   features: { search: false, progress: false, continueWatching: false, live: false } }] };
         if (method === "listSections")
@@ -166,6 +172,16 @@ TestCase {
             }
             return { stream: st };
         }
+        if (method === "resolveDownload")
+            return { download: { url: "https://server.example/Videos/" + a.itemId + "/stream?static=true&ApiKey=k", ext: "mkv",
+                                 subtitles: [{ url: "https://server.example/" + a.itemId + ".srt?ApiKey=k", format: "srt", lang: "en",
+                                               default: false }] } };
+        // The download manager: a subtitle file asked for gets a ticket, a
+        // file is removed by its ticket.
+        if (method === "download")
+            return { ticket: 900 + videoCallsOf("download").length, subscribed: false };
+        if (method === "deleteDownloadedFile")
+            return test.deleteRefused ? null : { ticket: a.ticket };
         if (method === "reportProgress")
             return {};
         if (method === "castStart")
@@ -237,7 +253,9 @@ TestCase {
         });
         verify(app !== null, "main.qml made");
         quits = 0;
-        subscriptions = [];
+        // (With keepDownloads the start's own subscriptions are the test's.)
+        if (!keepDownloads)
+            subscriptions = [];
         mediaRegistrations = [];
         mediaCalls = [];
         app.quitRequested.connect(function() { test.quits++; });
@@ -250,6 +268,11 @@ TestCase {
         app.prefs.turnLandscape = true;
         app.prefs.streamHeights = "{}";
         app.prefs.readLengths = true;
+        app.downloads.exists = function(path) { return test.downloadedFiles[path] === true; };
+        if (!keepDownloads) {
+            app.downloads._kept.list = "{}";
+            app.downloads.restore();
+        }
         app.player.hideDelay = 400;
         tryVerify(function() { return app.scanner.generation > 0 && app.scanner.files.length === 10; }, 10000,
                   "the ten test videos found");
@@ -264,6 +287,9 @@ TestCase {
         videoHold = [];
         videoHeld = ({});
         videoContinue = [];
+        downloadedFiles = ({});
+        deleteRefused = false;
+        keepDownloads = false;
         videoServiceThere = true;
         Playback.loadTimeoutMs = 15000;
         Playback.streamLoadTimeoutMs = 30000;
@@ -1568,6 +1594,275 @@ TestCase {
         verify(browseChild("library:c:2") === null, "not to a home with its tile");
         keyClick(Qt.Key_Escape);
         tryCompare(app, "sourceId", "", 1000, "and from it to this device");
+    }
+
+    // A film of the open list, by its place in it: brought into view
+    // first, as tiles out of it are not made.
+    function filmTile(id, index) {
+        var grid = null;
+        tryVerify(function() { grid = browseChild("listView"); return grid !== null && grid.count > index; }, 2000, "the films");
+        grid.positionViewAtIndex(index, GridView.Contain);
+        grid.forceLayout();
+        var tile = null;
+        tryVerify(function() { tile = browseChild("tile:" + id); return tile !== null && tile.visible; }, 2000, "tile " + id);
+        return tile;
+    }
+
+    function holdItem(item) {
+        // All of it on the screen (a short one, the Q25), as a user would
+        // scroll to it.
+        ["listView", "episodeList"].forEach(function(name) {
+            var view = browseChild(name);
+            if (view === null || !view.visible)
+                return;
+            var below = item.mapToItem(view, 0, 0).y + item.height - view.height;
+            if (below > 0) {
+                view.contentY += below;
+                wait(50);
+            }
+        });
+        mousePress(item);
+        wait(1200);
+        mouseRelease(item);
+    }
+
+    // Delete Download: the manager removes the file and its subtitles by
+    // their tickets, the mark goes and the library looks again; refused,
+    // the download stays and the page says so.
+    function test_a_downloaded_video_is_deleted() {
+        startApp();
+        openServer("acc-jf");
+        mouseClick(browseChild("library:movies"));
+        var tile = filmTile("m1", 1);
+        var mark = findChild(tile, "downloadMark");
+        holdItem(tile);
+        var menu = app.browse.menu;
+        tryCompare(menu, "opened", true);
+        verify(!menu.itemAt(3).enabled, "nothing to delete yet");
+        menu.itemAt(1).triggered();
+        menu.close();
+        tryVerify(function() { return subsOf("downloadmanager/download").length === 1; }, 2000);
+        var dl = subsOf("downloadmanager/download")[0];
+        var file = root + "/Movies/Big Buck.mp4";
+        downloadedFiles[file] = true;
+        dl.reply({ returnValue: true, ticket: 12, target: file, subscribed: true });
+        dl.reply({ returnValue: true, ticket: 12, completionStatusCode: 200, httpStatus: 200, completed: true, interrupted: false,
+                   aborted: false, target: file });
+        tryVerify(function() { return mark.visible; }, 1000);
+        tryCompare(app.downloads.entry("videos:acc-jf/m1").extra, "length", 1, 1000, "the subtitles' ticket kept");
+
+        deleteRefused = true;
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        compare(menu.itemAt(3).text, "Delete Download");
+        verify(menu.itemAt(3).enabled && menu.itemAt(3).visible, "offered");
+        menu.itemAt(3).triggered();
+        menu.close();
+        tryVerify(function() { return app.browse.errorText !== ""; }, 2000, "said");
+        verify(app.browse.errorText.indexOf("could not be removed") > 0, app.browse.errorText);
+        verify(mark.visible, "still here");
+        compare(videoCallsOf("deleteDownloadedFile").length, 1);
+        app.browse.errorText = "";
+
+        deleteRefused = false;
+        var scans = app.scanner.generation;
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        menu.itemAt(3).triggered();
+        menu.close();
+        tryVerify(function() { return !mark.visible; }, 2000, "no longer marked");
+        compare(videoCallsOf("deleteDownloadedFile").map(function(c) { return c.args.ticket; }), [12, 12, 901]);
+        tryVerify(function() { return app.scanner.generation > scans; }, 5000, "the device's library scanned again");
+        compare(app.downloads.stateOf("videos:acc-jf/m1"), "");
+        compare(app.browse.errorText, "");
+    }
+
+    function test_a_video_of_a_server_is_downloaded_and_plays_from_the_device() {
+        startApp();
+        openServer("acc-jf");
+        mouseClick(browseChild("library:movies"));
+        var tile = filmTile("m1", 1);
+        var mark = findChild(tile, "downloadMark");
+        var bar = findChild(tile, "downloadBar");
+        verify(!mark.visible && !bar.visible, "nothing downloaded yet");
+        holdItem(tile);
+        var menu = app.browse.menu;
+        tryCompare(menu, "opened", true);
+        verify(!app.player.isOpen, "held, not tapped");
+        compare(menu.itemAt(0).text, "Play");
+        compare(menu.itemAt(1).text, "Download");
+        verify(menu.itemAt(1).enabled);
+        verify(!menu.itemAt(2).enabled, "nothing to stop");
+        shot("server-download-menu");
+        menu.itemAt(1).triggered();
+        menu.close();
+        tryVerify(function() { return subsOf("downloadmanager/download").length === 1; }, 2000, "handed to the download manager");
+        var ask = videoCallsOf("resolveDownload")[0].args;
+        compare([ask.sourceId, ask.itemId, ask.prefer.maxHeight], ["acc-jf", "m1", app.streamHeight]);
+        var dl = subsOf("downloadmanager/download")[0];
+        compare(dl.args, { target: "https://server.example/Videos/m1/stream?static=true&ApiKey=k", targetDir: "/media/internal/Videos",
+                           targetFilename: "Movie 01 (2001).mkv", canHandlePause: true, autoResume: true, subscribe: true });
+        compare(videoCallsOf("download").map(function(c) { return c.args.targetFilename; }), ["Movie 01 (2001).en.srt"],
+                "its subtitles beside it");
+        tryVerify(function() { return mark.visible; }, 1000, "marked as asked for");
+        var file = root + "/Movies/Big Buck.mp4";
+        dl.reply({ returnValue: true, ticket: 12, target: file, subscribed: true });
+        dl.reply({ returnValue: true, ticket: 12, e_amountReceived: "500", e_amountTotal: "2000" });
+        tryVerify(function() { return bar.visible; }, 1000, "how far it is");
+        fuzzyCompare(bar.width / bar.parent.width, 0.25, 0.01);
+        shot("server-downloading");
+        // Held again: it can be stopped, not asked for twice.
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        verify(!menu.itemAt(1).enabled);
+        verify(menu.itemAt(2).enabled);
+        compare(menu.itemAt(2).text, "Stop Downloading");
+        menu.close();
+        // Done: the library looks again, and the tile says it is here.
+        var scans = app.scanner.generation;
+        downloadedFiles[file] = true;
+        dl.reply({ returnValue: true, ticket: 12, completionStatusCode: 200, httpStatus: 200, completed: true, interrupted: false,
+                   aborted: false, target: file });
+        tryVerify(function() { return app.scanner.generation > scans; }, 5000, "the device's library scanned again");
+        verify(mark.visible && !bar.visible);
+        verify(dl.cancelled);
+        shot("server-downloaded");
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        compare(menu.itemAt(0).text, "Play from This Device");
+        verify(!menu.itemAt(1).enabled && !menu.itemAt(2).enabled);
+        compare(menu.itemAt(3).text, "Delete Download");
+        verify(menu.itemAt(3).enabled);
+        shot("server-downloaded-menu");
+        menu.close();
+        // Tapped, it plays the file: the server is not asked.
+        tapTile("m1");
+        tryVerify(function() { return app.player.started; }, 3000, "it plays");
+        compare(app.player.path, file);
+        verify(!app.player.stream, "a file of this device");
+        compare(videoCallsOf("resolve").length, 0);
+        keyClick(Qt.Key_Escape);
+        // The file removed (over USB): the server's stream again.
+        downloadedFiles = ({});
+        verify(!app.player.isOpen);
+        tapTile("m1");
+        tryCompare(app.player, "path", "videos:acc-jf/m1", 3000, "the stream plays");
+        compare(videoCallsOf("resolve").length, 1);
+        tryVerify(function() { return !mark.visible; }, 1000, "no longer marked");
+    }
+
+    function test_stopping_a_download_and_one_that_fails() {
+        startApp();
+        openServer("acc-jf");
+        mouseClick(browseChild("library:movies"));
+        var tile = filmTile("m2", 2);
+        var menu = app.browse.menu;
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        menu.itemAt(1).triggered();
+        menu.close();
+        tryVerify(function() { return subsOf("downloadmanager/download").length === 1; }, 2000);
+        var dl = subsOf("downloadmanager/download")[0];
+        dl.reply({ returnValue: true, ticket: 30, target: "/media/internal/Videos/Movie 02 (2002).mkv", subscribed: true });
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        menu.itemAt(2).triggered();
+        menu.close();
+        tryVerify(function() { return videoCallsOf("cancelDownload").length === 1; }, 1000);
+        compare(videoCallsOf("cancelDownload")[0].args, { ticket: 30 });
+        tryVerify(function() { return !findChild(tile, "downloadMark").visible; }, 1000);
+        compare(app.notice, "", "stopping is no failure");
+        // Asked again, and the server refuses the file.
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        menu.itemAt(1).triggered();
+        menu.close();
+        tryVerify(function() { return subsOf("downloadmanager/download").length === 1; }, 2000);
+        dl = subsOf("downloadmanager/download")[0];
+        dl.reply({ returnValue: true, ticket: 31, target: "/media/internal/Videos/Movie 02 (2002).mkv", subscribed: true });
+        dl.reply({ returnValue: true, ticket: 31, completionStatusCode: -5, httpStatus: 403, completed: true, interrupted: false, aborted: false });
+        tryCompare(app, "notice", "“Movie 02” could not be downloaded. The server refused the download.");
+        tryVerify(function() { return findChild(app.browse, "browseNotice").visible; }, 1000);
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        compare(menu.itemAt(1).text, "Download Again");
+        menu.close();
+        // A video the service has no file of.
+        app.notice = "";
+        // The list moves up as the notice goes.
+        wait(200);
+        videoFail = { resolveDownload: { returnValue: false, errorCode: "NOT_SUPPORTED", errorText: "This video can only be streamed." } };
+        holdItem(tile);
+        tryCompare(menu, "opened", true);
+        menu.itemAt(1).triggered();
+        menu.close();
+        tryCompare(app, "notice", "“Movie 02” could not be downloaded. This server cannot do that.");
+    }
+
+    function test_episodes_download_into_their_shows_folder() {
+        startApp();
+        openServer("acc-jf");
+        mouseClick(browseChild("library:shows"));
+        tapTile("show1");
+        var row = null;
+        var list = null;
+        tryVerify(function() { list = browseChild("episodeList"); return list !== null && list.count === 3; }, 2000, "the episodes");
+        list.positionViewAtIndex(1, ListView.Contain);
+        list.forceLayout();
+        tryVerify(function() { row = browseChild("episode:s1e2"); return row !== null; }, 2000, "the second");
+        holdItem(row);
+        var menu = app.browse.menu;
+        tryCompare(menu, "opened", true);
+        verify(!app.player.isOpen);
+        menu.itemAt(1).triggered();
+        menu.close();
+        tryVerify(function() { return subsOf("downloadmanager/download").length === 1; }, 2000);
+        var a = subsOf("downloadmanager/download")[0].args;
+        compare([a.targetDir, a.targetFilename], ["/media/internal/Videos/Test Show", "Test Show - S01E02 - Episode 2.mkv"]);
+    }
+
+    function test_a_server_that_only_streams_has_no_download() {
+        startApp();
+        openServer("acc-up|uuid-1");
+        tapTile("f1");
+        var tile = null;
+        tryVerify(function() { tile = browseChild("tile:v1"); return tile !== null && tile.visible; }, 2000, "the folder's video");
+        holdItem(tile);
+        wait(200);
+        verify(!app.browse.menu.opened, "nothing to offer");
+        compare(videoCallsOf("resolveDownload").length, 0);
+        // And a folder of one that can has none either.
+        app.showSource("acc-jf");
+        tryVerify(function() { tile = browseChild("library:shows"); return tile !== null; }, 2000);
+        mouseClick(tile);
+        tryVerify(function() { tile = browseChild("tile:show1"); return tile !== null && tile.visible; }, 2000);
+        holdItem(tile);
+        wait(200);
+        verify(!app.browse.menu.opened, "a show is not a file");
+    }
+
+    function test_downloads_under_way_are_picked_up_at_the_start() {
+        // What an app closed while one was under way leaves behind.
+        startApp();
+        app.downloads._kept.list = JSON.stringify({ "videos:acc-jf/m4": { ticket: 77, title: "Movie 04",
+            path: "/media/internal/Videos/Movie 04 (2004).mkv", state: "downloading", received: 10, total: 40, error: "" } });
+        app.downloads._kept.sync();
+        app.destroy();
+        app = null;
+        wait(50);
+        keepDownloads = true;
+        subscriptions = [];
+        startApp();
+        var q = subsOf("downloadStatusQuery");
+        compare(q.length, 1);
+        compare(q[0].args, { ticket: 77, subscribe: true });
+        q[0].reply({ returnValue: true, ticket: 77, e_amountReceived: "20", e_amountTotal: "40", subscribed: true });
+        openServer("acc-jf");
+        mouseClick(browseChild("library:movies"));
+        var tile = filmTile("m4", 4);
+        var bar = findChild(tile, "downloadBar");
+        tryVerify(function() { return bar.visible; }, 1000);
+        fuzzyCompare(bar.width / bar.parent.width, 0.5, 0.01);
     }
 
     function test_search_on_the_server() {

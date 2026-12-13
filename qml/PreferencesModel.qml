@@ -47,4 +47,7 @@ Settings {
     // The picture height picked for each kind of server, as JSON
     // {provider: height}; none for one: what the screen shows.
     property string streamHeights: "{}"
+    // A video that plays on with the card in the background or the screen
+    // off, sound only, as music does. Off by default: put away, it pauses.
+    property bool backgroundPlay: false
 }

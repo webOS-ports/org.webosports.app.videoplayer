@@ -439,7 +439,7 @@ TestCase {
         app.openAppMenu();
         var menu = app.appMenu;
         tryCompare(menu, "opened", true);
-        compare(menu.count, 6);
+        compare(menu.count, 7);
         verify(menu.itemAt(0).checked, "Sort by Name");
         menu.itemAt(1).triggered();
         compare(app.prefs.sortOrder, "date");
@@ -982,6 +982,33 @@ TestCase {
         app.launchParams = JSON.stringify({ "stream": { "title": "no url" } });
         verify(!app.player.isOpen);
         verify(app.notice.indexOf("This is not a link to a video") === 0, app.notice);
+    }
+
+    function test_background_pauses_unless_asked() {
+        startApp();
+        verify(!app.prefs.backgroundPlay, "off by default");
+        var e = play("Movies/Big Buck.mp4");
+        app.wentToBackground();
+        verify(!e.playing, "put away, it pauses");
+        verify(!app.player.wantPlay);
+
+        app.player.close();
+        app.openAppMenu();
+        tryCompare(app.appMenu, "opened", true);
+        compare(app.appMenu.itemAt(5).text, "Keep Playing in Background");
+        verify(!app.appMenu.itemAt(5).checked);
+        app.appMenu.itemAt(5).triggered();
+        verify(app.prefs.backgroundPlay);
+        verify(app.appMenu.itemAt(5).checked);
+        app.appMenu.close();
+
+        e = play("Movies/Big Buck.mp4");
+        app.wentToBackground();
+        verify(e.playing, "plays on in the background");
+        verify(app.player.wantPlay);
+        // A call still pauses it.
+        app.player.interrupt("call");
+        verify(!e.playing);
     }
 
     function test_interruptions_pause() {

@@ -84,7 +84,10 @@ A QML app on Qt Multimedia (its GStreamer backend), with no C++ of its own.
   remembered. The library keeps the status bar.
 - Keeps the screen on while a video plays, and only then.
 - Pauses when the card goes to the background, when a phone call starts
-  (oFono), and shows it as paused when the sound system pauses it.
+  (oFono), and shows it as paused when the sound system pauses it. With
+  **Keep Playing in Background** in the app menu a video plays on with the
+  card in the background or the screen off (a call still pauses it); the
+  screen is not kept on then.
 - A Bluetooth headset's buttons work with the app in the background or the
   screen off: while a video is open it is a media session of
   com.webos.service.mediacontroller, activated whenever it starts or

@@ -171,15 +171,19 @@ WebOSWindow {
     }
 
     // Videos come and go over USB while the app is in the background: look
-    // again on coming back. Going to the background pauses the video.
-    onActiveChanged: {
-        if (active) {
-            videoScanner.rescan();
-            videoSources.refresh();
-        } else {
+    // again on coming back. Going to the background pauses the video,
+    // unless it is to keep playing there (preferences).
+    onActiveChanged: active ? cameToFront() : wentToBackground()
+
+    function cameToFront() {
+        videoScanner.rescan();
+        videoSources.refresh();
+    }
+
+    function wentToBackground() {
+        if (!preferences.backgroundPlay)
             playerView.interrupt("inactive");
-            playerView.saveState();
-        }
+        playerView.saveState();
     }
 
     function fileInfoFor(path) {
@@ -561,6 +565,12 @@ WebOSWindow {
             checkable: true
             checked: preferences.readLengths
             onTriggered: preferences.readLengths = !preferences.readLengths
+        }
+        MenuItem {
+            text: "Keep Playing in Background"
+            checkable: true
+            checked: preferences.backgroundPlay
+            onTriggered: preferences.backgroundPlay = !preferences.backgroundPlay
         }
         MenuItem {
             text: "Refresh"

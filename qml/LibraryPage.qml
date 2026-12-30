@@ -356,7 +356,8 @@ Item {
 
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    visible: !page.wide
+                    // An empty list would keep half the room and push the message down
+                    visible: !page.wide && rowModel.count > 0
                     clip: true
                     model: page.wide ? null : rowModel
 
@@ -408,7 +409,7 @@ Item {
 
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    visible: page.wide
+                    visible: page.wide && rowModel.count > 0
                     clip: true
                     model: page.wide ? rowModel : null
                     // Columns of a steady width, as many as fit.

@@ -277,26 +277,6 @@ Item {
         title: "Videos"
         icon: appWindow.appIcon
         compact: appWindow.compact
-        actionComponent: ToolButton {
-            objectName: "libraryMenuButton"
-            implicitWidth: Math.max(Units.gu(6), 54)
-            implicitHeight: Math.max(Units.gu(5), 54)
-            focusPolicy: Qt.NoFocus
-            contentItem: Item {
-                Image {
-                    anchors.centerIn: parent
-                    width: Units.gu(3)
-                    height: Units.gu(3)
-                    sourceSize: Qt.size(Math.ceil(width), Math.ceil(height))
-                    source: Qt.resolvedUrl("images/more-dark.svg")
-                }
-            }
-            background: Rectangle {
-                radius: Units.gu(0.6)
-                color: parent.pressed ? "#30000000" : "transparent"
-            }
-            onClicked: appWindow.openAppMenu()
-        }
     }
 
     ColumnLayout {

@@ -541,7 +541,9 @@ TestCase {
         var bar = playerChild("seekBar");
         verify(bar.enabled);
         var y = bar.height / 2;
-        mousePress(bar, bar.leftPadding + 2, y);
+        // just inside the bar: the style's Slider may let its handle overhang
+        // the ends, with a padding below nothing
+        mousePress(bar, Math.max(bar.leftPadding, 0) + 2, y);
         mouseMove(bar, bar.width * 0.75, y);
         mouseRelease(bar, bar.width * 0.75, y);
         var seeks = e.calls.filter(function(c) { return c.indexOf("seek ") === 0; });
@@ -1200,8 +1202,18 @@ TestCase {
         compare(tabs.background.objectName, "sourceBarBackground", "the bar's own light background");
         // The header's own picture behind the bar.
         var header = findChild(app.browse, "browseHeader");
-        compare(String(tabs.background.background.source), String(header.background.source), "the header's grey");
-        verify(String(tabs.background.background.source).indexOf("toolbar-light.png") > 0);
+        // The picture is the background itself, or in it where the style
+        // scales its art.
+        function picture(bg) {
+            if (bg.source !== undefined)
+                return String(bg.source);
+            for (var i = 0; i < bg.children.length; ++i)
+                if (String(bg.children[i].source).indexOf("toolbar") >= 0)
+                    return String(bg.children[i].source);
+            return "";
+        }
+        compare(picture(tabs.background.background), picture(header.background), "the header's grey");
+        verify(picture(tabs.background.background).indexOf("toolbar-light.png") > 0);
         // Dark captions, the selected tab Messaging's blue.
         compare(String(captions[2].color), "#333333", "an unselected caption dark on the light bar");
         compare(String(captions[1].color), "#ffffff", "the selected one white on blue");
